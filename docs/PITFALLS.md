@@ -212,6 +212,14 @@ absorption voltage configured in the devices was 56.50 V. On a battery whose
 BMS cuts off at 3.65 V per cell, 0.2 V at the top of the bank is the difference
 between a full charge and a protection event.
 
+⚠ **Later correction (2026-11):** at least the VE.Can models among our chargers
+report `/Link/ChargeVoltage` = their own absorption voltage **+ 0.20 V** by
+themselves, with no other device involved (raising the absorption by 0.20 V
+moved the link value by exactly 0.20 V within seconds). So the 56.70 V above
+may not have come from the battery monitor at all. The re-enabled device is
+still a bug; just compare the link value with the charger's own `0xEDF7`
+before blaming the network.
+
 Two things to add:
 
 1. `scripts/vedirect-ignore-enforce.sh` — a boot-time enforcer that runs *after*
@@ -718,6 +726,8 @@ then move it into place). The new slot then boots writable, and block 0 of
 2026-11-26 with a forced reinstall of v3.85: the patcher logged
 `fstab: / changed from ro to defaults`, the new slot came up with `/` mounted
 `rw`, and `rcS.local` restored the udev rules and the wrapper on that first boot.
+Confirmed again on a regular update (v3.85 → v3.86 through the GUI button,
+2026-12-02): same patcher line, `/` mounted `rw` on the first boot.
 
 Remember the order from pitfall 15: the udev rules have to be in place before
 the services that depend on them start. With `/` read-only they never arrive at
@@ -756,8 +766,45 @@ precedence ::ffff:0:0/96  100
 
 to `/etc/gai.conf`. This only changes the order of the returned addresses; IPv6
 keeps working. `/etc` belongs to the root slot, so set it from `rcS.local` on
-every boot (block 0b of `rcS.local.example`). Not yet confirmed by a full update
-run with the setting in place; the next official release will tell.
+every boot (block 0b of `rcS.local.example`). Confirmed on the update to v3.86
+(2026-12-02) with the setting in place: the 333 MB Large image arrived in under
+two minutes, with no stall and no resume.
 
 Do not "fix" a slow download by killing `swupdate` and starting again — see
 pitfalls 17, 18 and 23.
+
+## 28. The post-upgrade fix-up can run before all devices are back — and die silently
+
+`post-swupdate-patches.sh` sets `/data/.post-upgrade-pending`, and
+`rcS.local.example` then runs *your own* fix-up script in the new slot
+(`/data/etc/post-upgrade-autofix.sh`). Ours counts the solar chargers on the
+D-Bus, repairs what is missing, runs a verification and sends a notification.
+On the update to v3.86 (2026-12-02) two things went wrong in that script, and
+the second one hid the first:
+
+1. **It counted too early.** `serial-starter` had started the VE.Direct service
+   of the third charger 20 s before the count, but the service had not
+   registered on the D-Bus yet. The script saw 2 of 3, restarted
+   `serial-starter` for nothing and recorded a failure. Three minutes later all
+   three chargers were there.
+2. **It then died without a word.** The script runs with `set -u`. The
+   variable holding the verification failures was only assigned in the branch
+   where the verification failed. The verification passed, but because of the
+   wrong count the script took the "check incomplete" branch of the
+   notification, read the unset variable and exited. No notification was sent
+   at all — neither "installed" nor a warning. A charger that really stayed
+   missing after an update would have gone unreported the same way.
+
+**What to do in your fix-up:**
+
+- Poll instead of counting once: wait up to about 120 s (every 10 s) for the
+  expected devices before you restart anything.
+- Count again right before the notification; a device that appeared while the
+  rest of the script ran should not produce a warning.
+- With `set -u`, initialise every variable the notification block reads at the
+  top of the script, not inside the branch that normally fills it.
+- Exercise the failure branch once with stubs (fake device count, fake
+  verification result, `curl` replaced by `echo`). The success branch is the
+  only one a normal update ever runs, so a bug in the failure branch stays
+  hidden until the day you need it.
+
