@@ -136,7 +136,7 @@ if [ "$SETUP" = "1" ]; then
     else
       log "WARN: update-started hook failed -- update continues"
     fi
-    # $$ stays the wrapper's PID inside the subshell and survives the exec into
+    # $$ stays the wrapper's PID inside the subshell; the wrapper waits for
     # .orig below. (pgrep -f on the script name also matches unrelated shells
     # whose command line contains it -- hence the PID.)
     MAIN_PID=$$
@@ -222,14 +222,34 @@ if [ "$SETUP" = "1" ]; then
   log "setup complete -- starting check-updates.sh.orig $*"
 fi
 
-if [ "${VRM_STOPPED:-0}" = "1" ]; then
-  # A successful update reboots from inside .orig. We only get here when .orig
-  # returns without rebooting (download or install failure) -- restart vrmlogger.
+if [ "$SETUP" = "1" ]; then
+  # Always wait for .orig after a setup, whether or not vrmlogger was running. (Until v1.6.1 this
+  # branch depended on vrmlogger having been stopped; otherwise the wrapper exec'ed .orig and the
+  # markers stayed armed after a failed download.)
   FW_BEFORE=$(fw_printenv version 2>/dev/null)
   "$ORIG" "$@"
   RC=$?
-  svc -u /service/vrmlogger
-  log ".orig returned (rc=$RC) -- vrmlogger restarted"
+  FW_AFTER=$(fw_printenv version 2>/dev/null)
+
+  # Success: swupdate has flipped the boot environment and the reboot is pending. .orig returns here
+  # for a moment before the Pi goes down (seen on v3.87). Do NOT start vrmlogger again, it would write
+  # to the freshly written slot. The markers stay, the slot patcher needs them. If the reboot never
+  # comes, vrmlogger is started again after 10 minutes.
+  if [ -n "$FW_BEFORE" ] && [ -n "$FW_AFTER" ] && [ "$FW_AFTER" != "$FW_BEFORE" ]; then
+    log ".orig returned (rc=$RC), slot switched ($FW_BEFORE -> $FW_AFTER) -- reboot pending, vrmlogger stays down"
+    if [ "${VRM_STOPPED:-0}" = "1" ]; then
+      ( sleep "${VRM_RESTART_DELAY:-600}"; svc -u /service/vrmlogger; log "no reboot -- vrmlogger restarted" ) </dev/null >/dev/null 2>&1 &
+    fi
+    exit $RC
+  fi
+
+  if [ "${VRM_STOPPED:-0}" = "1" ]; then
+    svc -u /service/vrmlogger
+    log ".orig returned (rc=$RC) -- vrmlogger restarted"
+  else
+    log ".orig returned (rc=$RC)"
+  fi
+
   # Failure path. Do NOT trust RC: the stock script returned 0 after swupdate had stopped with
   # "exitcode 1" (download target unreachable, tested on the device). The boot environment is the
   # truth: swupdate flips "version" when it has written a slot, so an unchanged value means nothing
@@ -237,7 +257,6 @@ if [ "${VRM_STOPPED:-0}" = "1" ]; then
   # next update overwrites it completely). The two markers would otherwise stay armed until the next
   # boot. Clear them and, if present, call an optional hook (send a notification, write a log...).
   # If the environment cannot be read, touch nothing.
-  FW_AFTER=$(fw_printenv version 2>/dev/null)
   if [ -n "$FW_BEFORE" ] && [ "$FW_AFTER" = "$FW_BEFORE" ]; then
     rm -f /data/skip-slot-switch /data/.pending-slot-patch
     log "swupdate ended without switching the slot (rc=$RC, boot env unchanged: $FW_AFTER) -- markers removed"

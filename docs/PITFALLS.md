@@ -415,8 +415,11 @@ The read-only remount comes first on purpose. A lazy `umount -l` of a
 filesystem that is still read-write only detaches it from the tree; the
 superblock stays live and is written back later, which is exactly the problem.
 After `remount,ro` there is nothing left to write back, so a lazy unmount would
-be harmless as a fallback. If `.orig` returns without rebooting (a failed
-download, for example), the wrapper starts `vrmlogger` again.
+be harmless as a fallback. If `.orig` returns without switching the slot (a
+failed download, for example), the wrapper starts `vrmlogger` again. After a
+successful write it leaves it stopped: `.orig` returns for a moment before the
+reboot, and until v1.6.1 the wrapper then restarted `vrmlogger` next to a freshly
+written slot (seen in the log below and again on v3.87).
 
 How to tell that the full unmount really happened: when the slot is mounted
 again, the kernel prints a fresh `EXT4-fs (sda3): mounted filesystem`. After a
@@ -644,7 +647,8 @@ success. Decide by the boot environment instead: `swupdate` flips `version`
 when it has written a slot, so an unchanged value after the script returns means
 nothing was switched. The wrapper in this repository does exactly that, clears
 the two armed markers and calls an optional `/data/etc/update-failed-hook.sh`
-(a place for a notification). Tested on the device by pointing the update at a
+(a place for a notification). Until v1.6.1 it did so only if `vrmlogger` had
+been running before; otherwise the markers stayed armed without a message. Tested on the device by pointing the update at a
 port that refuses connections: `check-updates.sh -swu http://127.0.0.1:9/x.swu`
 writes no image, `swupdate` retries for about half a minute, then the failure
 path runs (markers removed, `vrmlogger` back up, boot environment unchanged).
@@ -808,3 +812,17 @@ the second one hid the first:
   only one a normal update ever runs, so a bug in the failure branch stays
   hidden until the day you need it.
 
+## 29. An update started during the nightly check does nothing
+
+The stock crontab runs `check-updates.sh -auto -delay` at 02:05 UTC. It waits a
+random time of up to 60 minutes and holds the `swupdate` log directory while it
+waits. Any second call fails in the meantime:
+
+```
+multilog: fatal: unable to lock directory /data/log/swupdate
+```
+
+`check-updates.sh -check` then ends with exit code 141 (measured on v3.87). The
+wrapper reads no version from it and refuses to start the update (concluded from
+the code, not tried). Do not start an update between 02:05 and about 03:10 UTC.
+To see whether the check is still waiting: `ps w | grep "[c]heck-updates"`.
