@@ -11,7 +11,15 @@ nightly auto-update. The Pi writes the image to the correct slot, patches the
 new slot, switches over and reboots into it, unattended.
 
 Verified on a Raspberry Pi 4 with a USB SSD, most recently on Venus OS
-**Large v3.86** (official release, build 2026-12-02), updated from v3.85 on
+**Large v3.87** (official release, build 2026-12-22), updated from v3.86 on
+2026-12-23 through the GUI button: wrapper setup, download, slot patcher and slot
+switch ran without a manual step, done after about seven minutes, all services
+back, no warnings. The log of that run showed the stock script returning to the
+wrapper for a moment before the reboot, which made the wrapper start `vrmlogger`
+again on a slot that had just been written; harmless there, fixed since
+(pitfall 20).
+
+Before that, **Large v3.86** (official release, build 2026-12-02), updated from v3.85 on
 2026-12-02 through the GUI button: wrapper setup, a 333 MB download in under
 two minutes over IPv4 (pitfall 27), slot patcher with the `fstab` fix
 (pitfall 26) and the switch into the new slot ran without a single manual step;
@@ -154,7 +162,7 @@ wrapping that one file covers every path that can start an update.
 | `scripts/vedirect-ignore-enforce.sh` | Keeps `VE_SERVICE=ignore` devices off the bus after an update (optional) |
 | `scripts/gui-overlay-fix.sh` | Repairs a GUI overlay that SetupHelper rewrote with a missing QML type (optional, pitfall 21) |
 | `scripts/rcS.local.example` | The hooks that tie it together, with the reasoning inline |
-| `docs/PITFALLS.md` | **Read this.** 28 failure modes, each one learned the hard way |
+| `docs/PITFALLS.md` | **Read this.** 29 failure modes, each one learned the hard way |
 
 ## Requirements
 
